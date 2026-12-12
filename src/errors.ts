@@ -16,7 +16,8 @@ import type { ErrorCode, ErrorDetail, PlanId, PlanLimitKind } from "./types";
  * │  └─ TerragentPlanLimitError          PLAN_LIMIT_REACHED
  * ├─ TerragentConnectionError            no response was received
  * │  └─ TerragentTimeoutError            no response within the timeout
- * └─ TerragentAbortError                 the caller's AbortSignal fired
+ * ├─ TerragentAbortError                 the caller's AbortSignal fired
+ * └─ TerragentWebhookSignatureError      a webhook delivery that must not be trusted (webhooks.ts)
  * ```
  *
  * No error ever contains the API key: every message, cause and server-provided
@@ -29,8 +30,10 @@ const API_ERROR_BRAND = Symbol.for("terragent.sdk.apiError");
 /**
  * Put the class name on the prototype, so it is already there when the engine
  * builds the stack trace header, and so it survives minification.
+ *
+ * @internal
  */
-function setErrorName(errorClass: { prototype: Error }, name: string): void {
+export function setErrorName(errorClass: { prototype: Error }, name: string): void {
   Object.defineProperty(errorClass.prototype, "name", {
     value: name,
     writable: true,

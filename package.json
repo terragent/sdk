@@ -1,6 +1,6 @@
 {
   "name": "@terragent/sdk",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Official TypeScript SDK for Terragent: register an agent and propose financial actions for a user to approve and sign in their own wallet.",
   "license": "Apache-2.0",
   "keywords": [

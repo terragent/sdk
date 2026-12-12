@@ -131,7 +131,7 @@ if (result.outcome === "blocked") {
 }
 ```
 
-Two scripts are in [`examples/`](https://github.com/terragent/sdk/tree/main/examples): `quickstart.mjs` registers your first agent, and `propose-transfer.ts` proposes a transfer, reading every identifier from the environment.
+Two scripts are in [`examples/`](https://github.com/terragent/sdk/tree/main/examples): `quickstart.mjs` registers your first agent, and `propose-transfer.ts` proposes a transfer, reading every identifier from the environment. A third, `webhook-handler.ts`, receives and verifies a [webhook](#webhooks).
 
 ## Amounts
 
@@ -208,6 +208,49 @@ switch (result.outcome) {
 ```
 
 Without `until`, `waitFor` stops only at a final status. Approval and signing are done by a person, so that can take minutes; choose `timeoutMs` to suit, or stop early with `until` and check again later with `actions.get`. In each branch `result.action.status` is narrowed to the matching statuses.
+
+## Webhooks
+
+Instead of polling, Terragent can call your server when an action of your project's agents changes status. Add an endpoint (an `https://` URL) to the project in the developer dashboard. Its signing secret, `whsec_…`, is shown once, when the endpoint is added: store it on your server.
+
+Each delivery is a `POST` with a JSON body and a `Terragent-Signature` header. Check the signature before you act on the body: without that check, anyone who learns your URL can send you made-up events. `verifyWebhookSignature` does the check with WebCrypto, so the same code runs in Node, Cloudflare Workers, Deno and Bun.
+
+```ts
+import { TerragentWebhookSignatureError, verifyWebhookSignature } from "@terragent/sdk";
+
+// A handler that takes a web-standard Request (Hono, Next.js route handlers, Workers, Deno, Bun).
+export async function POST(request: Request): Promise<Response> {
+  let event;
+  try {
+    event = await verifyWebhookSignature({
+      payload: await request.text(), // the raw body, exactly as received
+      header: request.headers.get("terragent-signature"),
+      secret: process.env.TERRAGENT_WEBHOOK_SECRET!,
+    });
+  } catch (error) {
+    if (error instanceof TerragentWebhookSignatureError) {
+      return new Response("invalid signature", { status: 400 }); // error.reason says why
+    }
+    throw error;
+  }
+
+  if (event.type === "action.status_changed") {
+    const { actionId, status, previousStatus, statusReason } = event.data;
+    // The event is thin on purpose. Read the action when you need more:
+    // const action = await client.actions.get(actionId);
+  }
+  return new Response(null, { status: 204 });
+}
+```
+
+Things to know:
+
+- **Verify the raw body.** Pass the body exactly as it arrived, as a string or as bytes. A body that was parsed and serialised again has other bytes, and the check fails with `SIGNATURE_MISMATCH`. In Express, read it with `express.raw({ type: "application/json" })` on the webhook route and pass `req.body` (a `Buffer`).
+- **What is checked.** The header is `t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256 of `` `${t}.${rawBody}` `` keyed with the whole secret string. The signature is compared in constant time, and `t` must be within `toleranceSeconds` (default 300) of your server's clock, so a captured delivery cannot be replayed later. A failure rejects with `TerragentWebhookSignatureError`, whose `reason` is one of `MISSING_HEADER`, `MALFORMED_HEADER`, `NO_V1_SIGNATURE`, `SIGNATURE_MISMATCH`, `TIMESTAMP_OUTSIDE_TOLERANCE` or `INVALID_PAYLOAD`.
+- **Events.** `action.status_changed` carries `actionId`, `agentId`, `status`, `previousStatus` (null for a new action) and `statusReason`. `webhook.test` is what the dashboard's "Send test event" button sends. The type is `WebhookEvent`; more event types may be added, so answer `2xx` to the ones you do not handle.
+- **Answer fast, with a 2xx.** Any `2xx` within 5 seconds counts as delivered. Anything else, a redirect included, is tried again after about 1 minute, 5 minutes, 30 minutes and 2 hours, then every 6 hours, 8 attempts in all. After 20 failed attempts in a row Terragent disables the endpoint until you enable it again in the dashboard.
+- **Expect repeats and reordering.** An event can arrive more than once: `event.id` is the same on every attempt (it is also in the `Terragent-Event-Id` header), so keep the ids you have handled. A retried event can arrive after a later one, so act on the action's current state, from `client.actions.get`, not on the order of arrival.
+- **The secret belongs to one endpoint.** It cannot be shown again or changed. If it leaks, delete the endpoint and add it again, which gives a new secret.
 
 ## Idempotency
 
@@ -370,7 +413,7 @@ const client = new Terragent({
 | `client.actions.iterate({ agentId?, status?, limit? })`               | `GET /v1/actions`, page by page   | `actions:read`  |
 | `client.actions.waitFor(id, { until?, timeoutMs?, pollIntervalMs? })` | `GET /v1/actions/:id`, repeatedly | `actions:read`  |
 
-Helpers: `transferProposal`, `parseUnits`, `formatUnits`, `generateIdempotencyKey`, `isTerminalStatus`, `isTerragentError`, `isTerragentApiError`. Constants: `ACTION_STATUSES`, `TERMINAL_ACTION_STATUSES`, `ACTION_TYPES`, `ERROR_CODES`, `MAX_UINT256`, `SDK_VERSION`.
+Helpers: `transferProposal`, `parseUnits`, `formatUnits`, `generateIdempotencyKey`, `isTerminalStatus`, `isTerragentError`, `isTerragentApiError`, `verifyWebhookSignature` (no request: it checks a webhook delivery, see [Webhooks](#webhooks)). Constants: `ACTION_STATUSES`, `TERMINAL_ACTION_STATUSES`, `ACTION_TYPES`, `ERROR_CODES`, `MAX_UINT256`, `SDK_VERSION`, `WEBHOOK_EVENT_TYPES`, `WEBHOOK_SIGNATURE_HEADER`.
 
 An agent registered with an API key is always an `EXTERNAL` agent. An API key sees only the agents of its own project and can propose only for them.
 
@@ -387,5 +430,6 @@ Terragent is live on mainnet. Read this before you build on it.
 - **Plans and limits.** Terragent is priced by plan, each with a monthly allowance of actions: see [terragent.tech/pricing](https://terragent.tech/pricing). The Free plan covers 1 agent, 50 actions a month and 1 API key. When an account reaches a limit of its plan, the API answers `402 PLAN_LIMIT_REACHED` and the SDK throws `TerragentPlanLimitError`, which says which limit was reached and when the period ends. Terragent takes nothing out of the transactions themselves.
 - **The API may change before 1.0**, and so may this SDK. Pin the version you use.
 - **Published on npm**, with the source at [github.com/terragent/sdk](https://github.com/terragent/sdk). Breaking changes will be stated in the [changelog](https://github.com/terragent/sdk/blob/main/CHANGELOG.md).
+- **Other clients.** The same API from Python: [`terragent` on PyPI](https://pypi.org/project/terragent/). For AI assistants: the MCP server [`@terragent/mcp`](https://www.npmjs.com/package/@terragent/mcp).
 - **Where it is built.** The SDK is developed, tested and released from Terragent's main repository, where its tests include a conformance check against the API contract. The public repository carries the source of each release. Report a problem at [github.com/terragent/sdk/issues](https://github.com/terragent/sdk/issues); report a security issue as described at [terragent.tech/legal/security-disclosure](https://terragent.tech/legal/security-disclosure), not in a public issue.
 - **Licence:** Apache-2.0. See `LICENSE`.

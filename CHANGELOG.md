@@ -2,6 +2,16 @@
 
 All notable changes to `@terragent/sdk`. Versions follow semantic versioning.
 
+## 0.2.0 (12 December 2026)
+
+- `verifyWebhookSignature({ payload, header, secret, toleranceSeconds? })`
+  checks the `Terragent-Signature` header of a webhook delivery against the raw
+  body (HMAC-SHA256, constant-time comparison, 300 second tolerance by
+  default) and returns the typed event. WebCrypto only.
+- Types for the events an endpoint receives (`WebhookEvent`,
+  `ActionStatusChangedEvent`, `WebhookTestEvent`), and a new error class,
+  `TerragentWebhookSignatureError`, with the reason a delivery was refused.
+
 ## 0.1.2 (12 December 2026)
 
 - New error class `TerragentPlanLimitError` for the API's `PLAN_LIMIT_REACHED`
