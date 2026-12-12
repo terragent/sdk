@@ -6,6 +6,35 @@ Your agent uses the SDK to register itself and to **propose** financial actions.
 
 > **Live on mainnet.** Terragent runs on seven EVM mainnets (Ethereum, Base, BNB Smart Chain, Arbitrum One, Polygon PoS, OP Mainnet and Avalanche C-Chain), and their test networks stay available for testing. Proposals on a mainnet can lead to real funds moving once the owner approves and signs, and blockchain transactions cannot be reversed. The API and this SDK may change before 1.0. See [Status](#status).
 
+## Get started in five minutes
+
+You need a crypto wallet you already use, and Node 20 or later. Nothing to host, nothing to deploy.
+
+**In the Terragent app** ([terragent.tech/app](https://terragent.tech/app/))
+
+1. Sign in with your wallet, Google or GitHub.
+2. Open **Wallets** and link the wallet your agent will work for.
+3. Open **Developer**, create a project, then create an API key with the scopes `agents:read`, `agents:write`, `actions:read` and `actions:write`. Copy the key: it is shown once. The **Get started** part of the same page shows a code sample with your wallet id already filled in: copy that id too.
+
+**On your computer**
+
+4. In an empty folder:
+
+   ```sh
+   npm install @terragent/sdk
+   curl -O https://raw.githubusercontent.com/terragent/sdk/main/examples/quickstart.mjs
+   TERRAGENT_API_KEY=your-key TERRAGENT_WALLET_ID=your-wallet-id node quickstart.mjs
+   ```
+
+   It checks the connection, lists the networks you can use, registers your first agent and prints its id.
+
+**Back in the app**
+
+5. Open **Agents**, choose the new agent and confirm a mandate for it: the assets, amounts and addresses it may use, and until when. Until you do, the agent has no authority.
+6. Propose an action from your code (see [Quick start](#quick-start)). It appears under **Approvals**, where you see the exact transaction and every check. Approve it, then sign it in your own wallet.
+
+The Free plan covers 1 agent, 50 actions a month and 1 API key, so you can try all of this without paying. Start on a test network such as Base Sepolia before you use a mainnet.
+
 ## What the SDK does, and what it cannot do
 
 The SDK can:
@@ -48,7 +77,7 @@ The package has no dependencies. It ships ES modules and CommonJS with type decl
 
 The wallet owner does these in the Terragent app. The SDK cannot do them.
 
-1. Sign in and connect a wallet. Note the wallet's id.
+1. Sign in and link a wallet. Its id is shown in the code sample under **Developer**, **Get started**.
 2. Create a developer project and an API key in it. The key is shown once. Give it the scopes your agent needs: `agents:read`, `agents:write`, `actions:read`, `actions:write`.
 3. After your agent has registered (below), create and confirm a mandate for it. The mandate says which assets, amounts and destinations the agent may propose. Until a mandate is confirmed the agent has no authority.
 
@@ -102,7 +131,7 @@ if (result.outcome === "blocked") {
 }
 ```
 
-A fuller script that reads every identifier from the environment is `examples/propose-transfer.ts` in the SDK's source directory.
+Two scripts are in [`examples/`](https://github.com/terragent/sdk/tree/main/examples): `quickstart.mjs` registers your first agent, and `propose-transfer.ts` proposes a transfer, reading every identifier from the environment.
 
 ## Amounts
 
