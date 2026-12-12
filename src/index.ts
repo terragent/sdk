@@ -35,7 +35,13 @@ export {
   TerragentValidationError,
   type ApiErrorCode,
 } from "./errors";
-export { generateIdempotencyKey, transferProposal, type TransferProposalInput } from "./proposals";
+export {
+  generateIdempotencyKey,
+  swapProposal,
+  transferProposal,
+  type SwapProposalInput,
+  type TransferProposalInput,
+} from "./proposals";
 export type { FetchLike, RequestOptions } from "./transport";
 export {
   ACTION_STATUSES,
@@ -44,9 +50,11 @@ export {
   TERMINAL_ACTION_STATUSES,
   type Action,
   type ActionDetail,
+  type AgentMessageReference,
   type ActionIntent,
   type ActionProposal,
   type ActionStatus,
+  type ActionSwap,
   type ActionType,
   type Agent,
   type AgentRole,
@@ -82,11 +90,15 @@ export {
   type ItemList,
   type ListActionsParams,
   type MetaResponse,
+  type MetaSwap,
+  type MetaSwapPair,
+  type MetaSwapVenue,
   type Page,
   type PolicyCheck,
   type PolicyDecision,
   type PolicyEvaluation,
   type PolicyReasonCode,
+  type PolicySwapEvaluation,
   type ProposeActionResult,
   type RegisterAgentInput,
   type RegisterAgentRequestBody,
@@ -99,7 +111,10 @@ export {
   type ServiceCheck,
   type Simulation,
   type SimulationStatus,
+  type SwapActionProposal,
+  type SwapIntent,
   type TerminalActionStatus,
+  type TransferActionProposal,
   type TransferIntent,
 } from "./types";
 export { formatUnits, MAX_UINT256, parseUnits } from "./units";

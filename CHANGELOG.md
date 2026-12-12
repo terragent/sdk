@@ -2,6 +2,25 @@
 
 All notable changes to `@terragent/sdk`. Versions follow semantic versioning.
 
+## 0.3.0 (12 December 2026)
+
+- `swapProposal({ agentId, walletId, mandateId, chainId, assetInId, amountInBaseUnits, assetOutId, minAmountOutBaseUnits, description? })`
+  builds a `SWAP` proposal: an exact amount of a network's native currency for
+  at least a minimum of a listed token. Swaps execute on test networks only.
+- `ActionProposal` is now `TransferActionProposal | SwapActionProposal`: the
+  intent's shape follows the action type. A `SWAP` proposal carrying a
+  transfer's intent, which the API used to record and block, is refused by the
+  SDK and by the API.
+- New fields the API returns: `Action.swap`, `PolicyEvaluation.swap` (the quote
+  a swap's minimum was held to), `Execution.swapAmountOutBaseUnits`,
+  `MetaResponse.swap`, and `environments` on each entry of
+  `MetaResponse.actionTypes`. New reason codes for swaps, and a new
+  `DecodedTransaction` kind, `UNISWAP_V3_EXACT_INPUT_SINGLE`.
+- `transferProposal` and `swapProposal` take an optional `basedOnMessageId`: the id
+  of a message sent to the agent (a research hand-off) that the proposal is
+  based on. It is recorded with the action and grants nothing; the proposal is
+  checked exactly as without it.
+
 ## 0.2.0 (12 December 2026)
 
 - `verifyWebhookSignature({ payload, header, secret, toleranceSeconds? })`

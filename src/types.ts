@@ -176,6 +176,55 @@ export interface RoadmapNetwork {
 export const ACTION_TYPES = ["TRANSFER", "SWAP"] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
+/** One pair a swap venue trades, and the one pool it goes through. */
+export interface MetaSwapPair {
+  /** What the wallet pays: the chain's native currency. */
+  assetInId: string;
+  /** What the wallet receives. */
+  assetOutId: string;
+  /** Uniswap V3 fee tier of the pool, in hundredths of a basis point (3000 = 0.30%). */
+  feeTier: number;
+  /** EIP-55 checksummed. */
+  pool: string;
+}
+
+/** A reviewed swap venue: the only contracts a SWAP on that chain may call or quote from. */
+export interface MetaSwapVenue {
+  venueId: "UNISWAP_V3_SWAPROUTER02";
+  name: string;
+  chainId: number;
+  /** The router a swap transaction is sent to. EIP-55 checksummed. */
+  router: string;
+  /** The contract quotes are read from. EIP-55 checksummed. */
+  quoter: string;
+  /** EIP-55 checksummed. */
+  wrappedNative: string;
+  pairs: MetaSwapPair[];
+  /** The venue's own deployment page the addresses were taken from. */
+  source: string;
+  /** Whether a swap can run there now: the chain is executable (it has an RPC endpoint). */
+  executable: boolean;
+}
+
+/** What a SWAP can be in this deployment. */
+export interface MetaSwap {
+  /**
+   * SWAP executes on test networks only. This is a gate in code, in both
+   * control engines: `mainnetEnabled` does not lift it.
+   */
+  testnetOnly: true;
+  /** One per test network that has a verified venue. No mainnet is ever listed. */
+  venues: MetaSwapVenue[];
+  /** Seconds after it is proposed that a swap's transaction stays valid on chain. */
+  deadlineSeconds: number;
+  /** Signing is refused with less than this many seconds left before that deadline. */
+  minDeadlineRemainingSeconds: number;
+  /** A quote older than this many seconds blocks the swap. */
+  quoteMaxAgeSeconds: number;
+  /** The largest `swap.maxSlippageBps` a mandate may set. */
+  maxSlippageBpsLimit: number;
+}
+
 /** `GET /v1/meta`: what this deployment actually supports. */
 export interface MetaResponse {
   apiVersion: "v1";
@@ -185,8 +234,13 @@ export interface MetaResponse {
   chains: MetaChainDto[];
   assets: AssetInfo[];
   roadmapNetworks: RoadmapNetwork[];
-  /** `executable` is false for a type that is named but cannot be executed yet. */
-  actionTypes: { type: ActionType; executable: boolean }[];
+  /**
+   * `executable` is true when the type has a reviewed path in at least one
+   * environment; `environments` says which. SWAP is `["testnet"]` only.
+   */
+  actionTypes: { type: ActionType; executable: boolean; environments: ChainEnvironment[] }[];
+  /** The limits of SWAP: test networks only, and the venues it may use. */
+  swap: MetaSwap;
   simulation: { supported: boolean; method: string; limitations: string[] };
   /** Whether the Research Agent can add an AI-written summary. */
   researchSummary: { enabled: boolean; model: string | null };
@@ -300,33 +354,100 @@ export interface TransferIntent {
 }
 
 /**
- * A request for a financial action. It carries an intent, never a raw
- * transaction: Terragent builds the transaction itself from the intent.
+ * What a swap proposal asks for: what is paid, how much, what is received and
+ * the least that is acceptable. It names no router, pool, fee tier, recipient
+ * or deadline: Terragent takes those from its own registry, the user's wallet
+ * and its own clock. Swaps run on test networks only (`client.meta().swap`).
  */
-export interface ActionProposal {
-  agentId: string;
-  walletId: string;
-  mandateId: string;
-  actionType: ActionType;
-  chainId: number;
-  intent: TransferIntent;
+export interface SwapIntent {
+  /** Free text shown to the user. Up to 500 characters. Never interpreted. */
+  description?: string;
+  /** The asset the wallet pays: the network's native asset, an `assetInId` from `client.meta().swap`. */
+  assetInId: string;
+  /** Exact, strictly positive amount paid, in base units of the asset in. */
+  amountInBaseUnits: BaseUnits;
+  /** The asset the wallet receives: an `assetOutId` from `client.meta().swap`. */
+  assetOutId: string;
+  /**
+   * The least the wallet accepts, in base units of the asset out. The user's
+   * mandate sets how far below the on-chain quote this may be; a lower minimum
+   * is refused.
+   */
+  minAmountOutBaseUnits: BaseUnits;
 }
 
-/** The exact JSON body of `POST /v1/actions`. */
-export interface CreateActionRequestBody {
+/** A request to send an asset to an address. */
+export interface TransferActionProposal {
   agentId: string;
   walletId: string;
   mandateId: string;
-  actionType: ActionType;
+  actionType: "TRANSFER";
   chainId: number;
-  intent: {
-    description?: string;
-    assetId: string;
-    amountBaseUnits: string;
-    destination: string;
-  };
-  idempotencyKey: string;
+  intent: TransferIntent;
+  /**
+   * Optional: the id of a message sent to this agent (a research report from
+   * the user's Research Agent) that the proposal is based on. It is recorded
+   * with the action and grants nothing: the proposal is checked exactly as
+   * without it.
+   */
+  basedOnMessageId?: string;
 }
+
+/** A request to swap the native asset for a listed token. Test networks only. */
+export interface SwapActionProposal {
+  agentId: string;
+  walletId: string;
+  mandateId: string;
+  actionType: "SWAP";
+  chainId: number;
+  intent: SwapIntent;
+  /**
+   * Optional: the id of a message sent to this agent that the proposal is
+   * based on. Recorded only; the proposal is checked exactly as without it.
+   */
+  basedOnMessageId?: string;
+}
+
+/**
+ * A request for a financial action. It carries an intent, never a raw
+ * transaction: Terragent builds the transaction itself from the intent. The
+ * intent's shape follows the action type.
+ */
+export type ActionProposal = TransferActionProposal | SwapActionProposal;
+
+/** The exact JSON body of `POST /v1/actions`. */
+export type CreateActionRequestBody =
+  | {
+      agentId: string;
+      walletId: string;
+      mandateId: string;
+      actionType: "TRANSFER";
+      chainId: number;
+      intent: {
+        description?: string;
+        assetId: string;
+        amountBaseUnits: string;
+        destination: string;
+      };
+      idempotencyKey: string;
+      basedOnMessageId?: string;
+    }
+  | {
+      agentId: string;
+      walletId: string;
+      mandateId: string;
+      actionType: "SWAP";
+      chainId: number;
+      intent: {
+        description?: string;
+        assetInId: string;
+        amountInBaseUnits: string;
+        assetOutId: string;
+        minAmountOutBaseUnits: string;
+      };
+      idempotencyKey: string;
+      basedOnMessageId?: string;
+    };
 
 /** The exact JSON body the SDK sends to `POST /v1/agents`. */
 export interface RegisterAgentRequestBody {
@@ -336,12 +457,56 @@ export interface RegisterAgentRequestBody {
   walletId: string;
 }
 
+/**
+ * What was asked for. For a SWAP, `assetId` and `amountBaseUnits` are the
+ * asset and the exact amount the wallet pays, and `destination` is the address
+ * the output goes to, which is always the wallet itself; the rest of the swap
+ * is in `Action.swap`.
+ */
 export interface ActionIntent {
   description: string;
   assetId: string;
   amountBaseUnits: string;
   /** EIP-55 checksummed. */
   destination: string;
+}
+
+/** The swap part of a SWAP action: what is received, and what Terragent added. */
+export interface ActionSwap {
+  /** The asset the wallet would receive. */
+  assetOutId: string;
+  /** Null if that asset is not on the supported list. */
+  assetOut: { symbol: string; decimals: number; isTestAsset: boolean } | null;
+  /** The least the wallet accepts, in base units of the asset out. */
+  minAmountOutBaseUnits: string;
+  /** Exact decimal rendering of the minimum, or null if the asset is unknown. */
+  minAmountOutFormatted: string | null;
+  /**
+   * When the swap's transaction stops being valid on chain. Set by Terragent
+   * when the swap was proposed; part of the payload the user approves.
+   */
+  deadlineAt: string | null;
+  /** The reviewed venue on this chain. Null when the chain has none: the swap is blocked. */
+  venue: {
+    venueId: "UNISWAP_V3_SWAPROUTER02";
+    name: string;
+    /** EIP-55 checksummed. */
+    router: string;
+    /** EIP-55 checksummed. */
+    quoter: string;
+  } | null;
+  /** The one pool this pair goes through. Null when the pair has none: the swap is blocked. */
+  pool: { feeTier: number; address: string } | null;
+}
+
+/** SWAP only: what the minimum amount out was checked against at one evaluation. */
+export interface PolicySwapEvaluation {
+  /** The mandate's maximum slippage in basis points. Null when it has no readable swap rule. */
+  maxSlippageBps: number | null;
+  /** The quote that was used. Null when no usable quote was available. */
+  quote: { amountOut: string; blockNumber: string; quotedAt: string } | null;
+  /** The least minimum the mandate accepts for that quote, in base units. Null without a quote. */
+  requiredMinAmountOut: string | null;
 }
 
 export interface Action {
@@ -353,6 +518,11 @@ export interface Action {
   actionType: ActionType;
   chainId: number;
   intent: ActionIntent;
+  /**
+   * Present for a SWAP, null for every other action type (and for a SWAP
+   * recorded before 12 December 2026 with a transfer-shaped intent).
+   */
+  swap: ActionSwap | null;
   /** Null if the asset is not on the supported list. */
   asset: { symbol: string; decimals: number; isTestAsset: boolean } | null;
   /** Exact decimal rendering of the amount, or null if the asset is unknown. */
@@ -414,7 +584,17 @@ export type PolicyReasonCode =
   | "FEE_ESTIMATE_UNAVAILABLE"
   | "OUTSIDE_TIME_WINDOW"
   | "TRANSACTION_NOT_DECODED"
-  | "DECODED_TRANSACTION_MISMATCH";
+  | "DECODED_TRANSACTION_MISMATCH"
+  | "SWAP_TESTNET_ONLY"
+  | "SWAP_INTENT_UNREADABLE"
+  | "SWAP_VENUE_UNSUPPORTED"
+  | "SWAP_PAIR_UNSUPPORTED"
+  | "SWAP_RECIPIENT_NOT_WALLET"
+  | "SWAP_RULE_MISSING"
+  | "SWAP_QUOTE_UNAVAILABLE"
+  | "SWAP_QUOTE_STALE"
+  | "SWAP_POOL_LIQUIDITY_EXHAUSTED"
+  | "SWAP_SLIPPAGE_EXCEEDED";
 
 export type CheckOutcome = "PASS" | "FAIL" | "REQUIRE_APPROVAL" | "INDETERMINATE";
 
@@ -436,6 +616,13 @@ export interface PolicyEvaluation {
   checks: PolicyCheck[];
   mandateVersion: number;
   engineVersion: number;
+  /**
+   * SWAP only: the mandate's maximum slippage, the quote the minimum amount
+   * out was checked against at this stage, and the least minimum that quote
+   * allowed. Null for other action types and for evaluations that never
+   * reached the swap rules.
+   */
+  swap: PolicySwapEvaluation | null;
   createdAt: string;
 }
 
@@ -465,7 +652,14 @@ export type RiskReasonCode =
   | "DUPLICATE_REQUEST"
   | "UNUSUAL_REQUEST_FREQUENCY"
   | "HISTORY_UNAVAILABLE"
-  | "NEW_DESTINATION";
+  | "NEW_DESTINATION"
+  | "SWAP_TESTNET_ONLY"
+  | "UNKNOWN_SWAP_ROUTER"
+  | "SWAP_ROUTER_NOT_CONTRACT"
+  | "SWAP_ROUTER_CODE_UNKNOWN"
+  | "SWAP_RECIPIENT_NOT_WALLET"
+  | "SWAP_DEADLINE_TOO_CLOSE"
+  | "SWAP_DEADLINE_OUT_OF_BOUNDS";
 
 export interface RiskCheck {
   id: string;
@@ -544,6 +738,12 @@ export interface Execution {
   confirmations: number | null;
   /** Actual network fee paid in wei, from the receipt. */
   feePaidWei: string | null;
+  /**
+   * SWAP only: what the wallet received of the asset out, in base units, as
+   * read from the Transfer events of the mined transaction's own receipt.
+   * Null until that read was made, and for other action types.
+   */
+  swapAmountOutBaseUnits: string | null;
   failureCode: string | null;
   lastCheckedAt: string | null;
 }
@@ -569,6 +769,28 @@ export type DecodedTransaction =
       amount: string;
       unlimited: boolean;
     }
+  | {
+      /**
+       * SwapRouter02 `multicall(deadline, [exactInputSingle(...)])`: one
+       * exact-input swap through one Uniswap V3 pool. Every field of the
+       * calldata is here; none is checked against a registry by the decoder.
+       */
+      kind: "UNISWAP_V3_EXACT_INPUT_SINGLE";
+      /** The contract the transaction calls. */
+      router: EvmAddress;
+      /** The multicall deadline: unix seconds, decimal string. */
+      deadline: string;
+      tokenIn: EvmAddress;
+      tokenOut: EvmAddress;
+      /** Pool fee tier, in hundredths of a basis point. */
+      fee: number;
+      recipient: EvmAddress;
+      amountIn: string;
+      amountOutMinimum: string;
+      sqrtPriceLimitX96: string;
+      /** Native value sent with the call, in wei. */
+      valueWei: string;
+    }
   | { kind: "UNKNOWN"; to: EvmAddress; selector: string | null; reason: string };
 
 /** An action with everything the control plane recorded about it. */
@@ -581,6 +803,18 @@ export interface ActionDetail extends Action {
   simulations: Simulation[];
   approval: Approval | null;
   execution: Execution | null;
+  /** The message the proposal cited, or null. For the record only: it changed no check. */
+  basedOnMessage?: AgentMessageReference | null;
+}
+
+/** A message a proposal cited: a research report sent to the proposing agent. */
+export interface AgentMessageReference {
+  id: string;
+  type: "RESEARCH_HANDOFF";
+  fromAgentId: string;
+  fromAgentName: string;
+  reportId: string;
+  createdAt: string;
 }
 
 /** The JSON body of a successful `POST /v1/actions`. */

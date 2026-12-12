@@ -4,7 +4,7 @@ The official TypeScript SDK for [Terragent](https://terragent.tech), a financial
 
 Your agent uses the SDK to register itself and to **propose** financial actions. Terragent checks every proposal against a mandate the wallet owner has set, and the owner approves and signs in their own wallet. The agent never holds keys and never moves funds by itself.
 
-> **Live on mainnet.** Terragent runs on seven EVM mainnets (Ethereum, Base, BNB Smart Chain, Arbitrum One, Polygon PoS, OP Mainnet and Avalanche C-Chain), and their test networks stay available for testing. Proposals on a mainnet can lead to real funds moving once the owner approves and signs, and blockchain transactions cannot be reversed. The API and this SDK may change before 1.0. See [Status](#status).
+> **Live on mainnet.** Terragent runs on eleven EVM mainnets (Ethereum, Base, BNB Smart Chain, Arbitrum One, Polygon PoS, OP Mainnet, Avalanche C-Chain, Unichain, World Chain, Ink and Soneium), and their test networks stay available for testing. Proposals on a mainnet can lead to real funds moving once the owner approves and signs, and blockchain transactions cannot be reversed. The API and this SDK may change before 1.0. See [Status](#status).
 
 ## Get started in five minutes
 
@@ -132,6 +132,41 @@ if (result.outcome === "blocked") {
 ```
 
 Two scripts are in [`examples/`](https://github.com/terragent/sdk/tree/main/examples): `quickstart.mjs` registers your first agent, and `propose-transfer.ts` proposes a transfer, reading every identifier from the environment. A third, `webhook-handler.ts`, receives and verifies a [webhook](#webhooks).
+
+## Swaps (test networks only)
+
+From version 0.3.0.
+
+A swap pays an exact amount of a network's native currency and receives a listed token. It runs on **test networks only**: that is a gate in Terragent's control code, not a setting, and `mainnetEnabled` does not lift it. On any other network a swap proposal is recorded and blocked (`SWAP_TESTNET_ONLY`). `client.meta().swap` lists the networks, the router and quoter contracts, and the pairs.
+
+```ts
+import { parseUnits, swapProposal } from "@terragent/sdk";
+
+const { swap, assets } = await client.meta();
+const venue = swap.venues.find((entry) => entry.chainId === 84532 && entry.executable)!;
+const pair = venue.pairs[0]!;
+const tokenOut = assets.find((asset) => asset.assetId === pair.assetOutId)!;
+
+const { action } = await client.actions.propose(
+  swapProposal({
+    agentId: agent.id,
+    walletId: agent.walletId,
+    mandateId: currentMandateId,
+    chainId: venue.chainId,
+    assetInId: pair.assetInId, // the native currency
+    amountInBaseUnits: parseUnits("0.001", 18),
+    assetOutId: pair.assetOutId,
+    minAmountOutBaseUnits: parseUnits("0.65", tokenOut.decimals),
+    description: "Swap a little test ETH for test USDC",
+  }),
+);
+```
+
+What you send is an intent: what is paid, how much, what is received and the least you accept. You cannot send a router, a pool, a recipient, a deadline or calldata, and the SDK refuses a proposal that carries one. Terragent builds the transaction for its reviewed router, pays the output to the user's own wallet, and sets a deadline 20 minutes after the proposal (`swap.deadlineSeconds`).
+
+The user's mandate must allow `SWAP`, list both assets and carry a swap rule with a maximum slippage. Terragent reads a quote from the venue's quoter contract when the swap is proposed and again before signing, and refuses a `minAmountOutBaseUnits` below `quote x (1 - maximum slippage)`; a quote that cannot be read blocks the swap. The SDK does not fetch a quote for you: choose the minimum from your own price source, then read `action.policyEvaluations[0].swap` to see the quote it was held to and the least it allowed. The mandate's limits apply to the asset paid.
+
+A confirmed swap carries what the wallet received in `action.execution.swapAmountOutBaseUnits`. A minimum does not make a swap safe: it bounds the loss from price movement between the check and the trade, nothing more.
 
 ## Amounts
 
@@ -413,7 +448,7 @@ const client = new Terragent({
 | `client.actions.iterate({ agentId?, status?, limit? })`               | `GET /v1/actions`, page by page   | `actions:read`  |
 | `client.actions.waitFor(id, { until?, timeoutMs?, pollIntervalMs? })` | `GET /v1/actions/:id`, repeatedly | `actions:read`  |
 
-Helpers: `transferProposal`, `parseUnits`, `formatUnits`, `generateIdempotencyKey`, `isTerminalStatus`, `isTerragentError`, `isTerragentApiError`, `verifyWebhookSignature` (no request: it checks a webhook delivery, see [Webhooks](#webhooks)). Constants: `ACTION_STATUSES`, `TERMINAL_ACTION_STATUSES`, `ACTION_TYPES`, `ERROR_CODES`, `MAX_UINT256`, `SDK_VERSION`, `WEBHOOK_EVENT_TYPES`, `WEBHOOK_SIGNATURE_HEADER`.
+Helpers: `transferProposal`, `swapProposal` (test networks only, see [Swaps](#swaps-test-networks-only)), `parseUnits`, `formatUnits`, `generateIdempotencyKey`, `isTerminalStatus`, `isTerragentError`, `isTerragentApiError`, `verifyWebhookSignature` (no request: it checks a webhook delivery, see [Webhooks](#webhooks)). Constants: `ACTION_STATUSES`, `TERMINAL_ACTION_STATUSES`, `ACTION_TYPES`, `ERROR_CODES`, `MAX_UINT256`, `SDK_VERSION`, `WEBHOOK_EVENT_TYPES`, `WEBHOOK_SIGNATURE_HEADER`.
 
 An agent registered with an API key is always an `EXTERNAL` agent. An API key sees only the agents of its own project and can propose only for them.
 
@@ -421,12 +456,12 @@ An agent registered with an API key is always an `EXTERNAL` agent. An API key se
 
 Terragent is live on mainnet. Read this before you build on it.
 
-- **Seven EVM mainnets, and their test networks.** Ethereum, Base, BNB Smart Chain, Arbitrum One, Polygon PoS, OP Mainnet and Avalanche C-Chain, each with its test network (Ethereum Sepolia, Base Sepolia, BNB Smart Chain Testnet, Arbitrum Sepolia, Polygon Amoy, OP Sepolia, Avalanche Fuji C-Chain). `client.meta()` lists every chain with `executable` and `unavailableReasons`: `MAINNET_DISABLED` while a deployment has mainnet switched off, `RPC_NOT_CONFIGURED` while no endpoint is configured for that chain. `mainnetEnabled` says whether the deployment executes on mainnets.
-- **Assets.** The native currency of each chain; USDC issued natively by Circle on every listed chain except BNB Smart Chain; USDT issued natively by Tether on Ethereum and Avalanche C-Chain. No bridged token. `client.meta().assets` is the full list, with `isTestAsset` true for the test-network assets. Identify a token by `assetId` or contract address, never by symbol alone.
+- **Eleven EVM mainnets, and their test networks.** Ethereum, Base, BNB Smart Chain, Arbitrum One, Polygon PoS, OP Mainnet, Avalanche C-Chain, Unichain, World Chain, Ink and Soneium, each with its test network (Ethereum Sepolia, Base Sepolia, BNB Smart Chain Testnet, Arbitrum Sepolia, Polygon Amoy, OP Sepolia, Avalanche Fuji C-Chain, Unichain Sepolia, World Chain Sepolia, Ink Sepolia, Soneium Minato). `client.meta()` lists every chain with `executable` and `unavailableReasons`: `MAINNET_DISABLED` while a deployment has mainnet switched off, `RPC_NOT_CONFIGURED` while no endpoint is configured for that chain. `mainnetEnabled` says whether the deployment executes on mainnets.
+- **Assets.** The native currency of each chain; USDC issued natively by Circle on every listed chain except BNB Smart Chain and Soneium; USDT issued natively by Tether on Ethereum and Avalanche C-Chain. No bridged token. `client.meta().assets` is the full list, with `isTestAsset` true for the test-network assets. Identify a token by `assetId` or contract address, never by symbol alone.
 - **Real funds.** On a mainnet, an approved and signed action moves real funds, and blockchain transactions cannot be reversed. Terragent cannot recover a lost wallet or undo a transaction. Start on a test network, then with small amounts.
 - **No third-party audit.** No security audit or penetration test has been carried out by a third party, and Terragent holds no certification. The full flow was verified end to end on a test network with a real transaction; the first mainnet transactions are the first verification on mainnet.
 - **API keys begin with `tg_test_`.** That is a historical prefix, not a statement about the network: a key works on every network the deployment has enabled, mainnets included. This version of the SDK accepts only keys with that prefix.
-- **Transfers only.** `SWAP` is a named action type that cannot be executed yet; `client.meta().actionTypes` says which types are executable.
+- **Transfers everywhere; swaps on test networks only.** A `SWAP` executes on Ethereum Sepolia and Base Sepolia, through one reviewed Uniswap V3 pool per pair, paying the native currency for a listed token. It is refused on every mainnet whatever the deployment's settings. `client.meta().actionTypes` says where each type can execute and `client.meta().swap` lists the venues.
 - **Plans and limits.** Terragent is priced by plan, each with a monthly allowance of actions: see [terragent.tech/pricing](https://terragent.tech/pricing). The Free plan covers 1 agent, 50 actions a month and 1 API key. When an account reaches a limit of its plan, the API answers `402 PLAN_LIMIT_REACHED` and the SDK throws `TerragentPlanLimitError`, which says which limit was reached and when the period ends. Terragent takes nothing out of the transactions themselves.
 - **The API may change before 1.0**, and so may this SDK. Pin the version you use.
 - **Published on npm**, with the source at [github.com/terragent/sdk](https://github.com/terragent/sdk). Breaking changes will be stated in the [changelog](https://github.com/terragent/sdk/blob/main/CHANGELOG.md).
